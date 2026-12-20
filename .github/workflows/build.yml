@@ -1,0 +1,66 @@
+name: Build UNDETECTED IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+
+    steps:
+      - name: Download source
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: |
+          cat > project.yml <<'EOF'
+          name: UNDETECTED
+          targets:
+            UNDETECTED:
+              type: application
+              platform: iOS
+              deploymentTarget: "26.2"
+              sources:
+                - UndetectedApp.swift
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: com.undetected.companion
+                  GENERATE_INFOPLIST_FILE: YES
+                  INFOPLIST_KEY_CFBundleDisplayName: UNDETECTED
+                  MARKETING_VERSION: "1.0"
+                  CURRENT_PROJECT_VERSION: "1"
+                  SWIFT_VERSION: "5.0"
+          EOF
+          xcodegen generate
+
+      - name: Build application
+        run: |
+          xcodebuild \
+            -project UNDETECTED.xcodeproj \
+            -scheme UNDETECTED \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/UNDETECTED.app Payload/
+          zip -qr UNDETECTED.ipa Payload
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: UNDETECTED-IPA
+          path: UNDETECTED.ipa
