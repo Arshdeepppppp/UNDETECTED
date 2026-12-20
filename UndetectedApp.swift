@@ -1,98 +1,92 @@
 import SwiftUI
-import Combine
 import UIKit
+import Combine
 
-@main
-struct UndetectedApp: App {
-    var body: some Scene { WindowGroup { Dashboard().preferredColorScheme(.dark).tint(.yellow) } }
+private let accent = Color(red: 0.96, green: 0.92, blue: 0.08)
+@main struct UndetectedApp: App {
+    var body: some Scene { WindowGroup { Dashboard().preferredColorScheme(.dark) } }
 }
-
 struct Dashboard: View {
+    @AppStorage("mode") private var mode = "TDM"
+    @AppStorage("radius") private var radius = 36.0
+    @AppStorage("speed") private var speed = 1.0
+    @AppStorage("labels") private var labels = true
+    @AppStorage("items") private var items = true
+    @AppStorage("alerts") private var alerts = true
+    @AppStorage("recoil") private var recoil = 0.3
+    @AppStorage("best") private var best = 0
+    @State private var training = false
     var body: some View {
-        TabView {
-            NavigationStack { Home() }.tabItem { Label("Home", systemImage: "house.fill") }
-            NavigationStack { Profiles() }.tabItem { Label("Profiles", systemImage: "slider.horizontal.3") }
-            NavigationStack { Trainer() }.tabItem { Label("Training", systemImage: "scope") }
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack { Image(systemName: "scope").font(.system(size: 42)); VStack(alignment: .leading) { Text("UNDETECTED").font(.system(size: 28, weight: .black, design: .monospaced)); Text("V2.0 / OFFLINE TRAINING LAB").font(.caption.monospaced()) } }.foregroundStyle(accent)
+                    Text("Independent simulator • No live game connection").font(.caption).foregroundStyle(.secondary)
+                    panel("PRACTICE MODE") {
+                        Picker("Mode", selection: $mode) { ForEach(["WOW", "TDM", "Classic"], id: \.self) { Text($0) } }.pickerStyle(.segmented)
+                        Text(mode == "WOW" ? "Static accuracy drills" : mode == "TDM" ? "Fast moving targets" : "Moving targets and timed hazard drills").font(.caption).foregroundStyle(.secondary)
+                    }
+                    panel("TRAINING SETTINGS") {
+                        Text("Target radius: \(Int(radius)) pt"); Slider(value: $radius, in: 16...55)
+                        Text("Target speed: \(speed, specifier: "%.1f")x"); Slider(value: $speed, in: 0.5...2.0, step: 0.1)
+                        Text("Simulated recoil: \(Int(recoil * 100))%"); Slider(value: $recoil, in: 0...1)
+                        Toggle("Target labels", isOn: $labels)
+                        Toggle("Practice item markers", isOn: $items)
+                        Toggle("Simulated hazard alerts", isOn: $alerts)
+                    }
+                    panel("SESSION") { Text("Personal best: \(best) hits"); Text("iOS \(UIDevice.current.systemVersion)").foregroundStyle(.secondary) }
+                    Button { training = true } label: { Label("START TRAINING", systemImage: "play.fill").font(.headline).frame(maxWidth: .infinity).padding().background(accent, in: RoundedRectangle(cornerRadius: 12)).foregroundStyle(.black) }
+                }.padding()
+            }.background(Color.black).tint(accent)
+            .fullScreenCover(isPresented: $training) { Arena(mode: mode, radius: radius, speed: speed, labels: labels, items: items, alerts: alerts, recoil: recoil, best: $best) }
         }
     }
-}
-
-struct Home: View {
-    @Environment(\.openURL) private var openURL
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                Image(systemName: "scope").font(.system(size: 52, weight: .bold)).foregroundStyle(.yellow)
-                Text("UNDETECTED").font(.system(size: 36, weight: .black, design: .monospaced)).minimumScaleFactor(0.5)
-                Text("INDEPENDENT GAMING COMPANION").font(.caption.monospaced()).foregroundStyle(.yellow)
-                VStack(alignment: .leading, spacing: 12) {
-                    Label("Device: \(UIDevice.current.model)", systemImage: "iphone")
-                    Label("iOS \(UIDevice.current.systemVersion)", systemImage: "gear")
-                    Label("App version 1.0", systemImage: "info.circle")
-                    Label("Local training and profiles", systemImage: "checkmark.shield")
-                }.padding().frame(maxWidth: .infinity, alignment: .leading).background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 18))
-                Button { if let url = URL(string: "https://apps.apple.com/app/id1330123889") { openURL(url) } } label: { Label("PUBG MOBILE on App Store", systemImage: "arrow.up.right").frame(maxWidth: .infinity).padding(8) }.buttonStyle(.borderedProminent).tint(.yellow).foregroundStyle(.black)
-                Text("Independent app. Not affiliated with PUBG MOBILE. No game modification or in-game overlay.").font(.footnote).foregroundStyle(.secondary)
-            }.padding(24)
-        }.background(Color.black).navigationTitle("Control center").navigationBarTitleDisplayMode(.inline)
+    private func panel<C: View>(_ title: String, @ViewBuilder content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 12) { Text(title).font(.caption.bold().monospaced()).foregroundStyle(accent); content() }.frame(maxWidth: .infinity, alignment: .leading).padding().background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
     }
 }
-
-struct Profiles: View {
-    @AppStorage("camera") private var camera = 100.0
-    @AppStorage("ads") private var ads = 80.0
-    @AppStorage("gyro") private var gyro = 200.0
+struct Arena: View {
+    let mode: String; let radius: Double; let speed: Double; let labels: Bool; let items: Bool; let alerts: Bool; let recoil: Double
+    @Binding var best: Int
+    @Environment(\.dismiss) private var dismiss
+    @State private var hits = 0
+    @State private var shots = 0
+    @State private var elapsed = 0.0
+    @State private var phase = 0.0
+    @State private var shift = 0.0
+    @State private var seed = 0.4
+    @State private var reactionStart = Date()
+    @State private var totalReaction = 0.0
+    private let timer = Timer.publish(every: 0.05, on: .main, in: .common).autoconnect()
     var body: some View {
-        Form {
-            Section("Personal reference settings") {
-                setting("Camera", value: $camera, range: 0...300)
-                setting("ADS", value: $ads, range: 0...300)
-                setting("Gyroscope", value: $gyro, range: 0...400)
-            }
-            Section {
-                Button("Copy profile") { UIPasteboard.general.string = "Camera: \(Int(camera))\nADS: \(Int(ads))\nGyroscope: \(Int(gyro))" }
-                Button("Reset profile", role: .destructive) { camera = 100; ads = 80; gyro = 200 }
-            } footer: { Text("Saved locally. Enter your preferred settings manually in the game. Values are personal notes, not verified game presets.") }
-        }.navigationTitle("Sensitivity")
-    }
-    func setting(_ title: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
-        VStack(alignment: .leading) {
-            HStack { Text(title); Spacer(); Text("\(Int(value.wrappedValue))").monospacedDigit().foregroundStyle(.yellow) }
-            Slider(value: value, in: range, step: 1)
-        }
-    }
-}
-
-struct Trainer: View {
-    @State private var score = 0
-    @State private var misses = 0
-    @State private var remaining = 30
-    @State private var running = false
-    @State private var target = CGPoint(x: 0.5, y: 0.5)
-    @State private var deadline = Date()
-    @AppStorage("bestScore") private var best = 0
-    private let timer = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
-    var body: some View {
-        VStack(spacing: 16) {
-            HStack { metric("HITS", score); metric("TIME", remaining); metric("BEST", best) }
+        VStack(spacing: 12) {
+            HStack { Button("Exit") { finish() }; Spacer(); Text("\(mode) / PRACTICE").font(.headline.monospaced()); Spacer(); Text("\(max(0, Int(ceil(30-elapsed))))s").monospacedDigit() }.foregroundStyle(accent)
+            HStack { Text("HITS \(hits)"); Spacer(); Text("ACC \(shots == 0 ? 0 : hits * 100 / shots)%") }.font(.caption.monospaced())
             GeometryReader { geo in
+                let x = geo.size.width * (0.5 + 0.28 * sin(phase + seed * 6))
+                let y = geo.size.height * (0.5 + 0.26 * cos(phase * 0.72 + seed * 4)) + shift
                 ZStack {
-                    RoundedRectangle(cornerRadius: 18).fill(.white.opacity(0.07)).onTapGesture { if running { misses += 1 } }
-                    if running {
-                        Button { score += 1; target = CGPoint(x: Double.random(in: 0.12...0.88), y: Double.random(in: 0.12...0.88)) } label: {
-                            Image(systemName: "scope").font(.system(size: 38, weight: .bold)).foregroundStyle(.black).frame(width: 54, height: 54).background(.yellow, in: Circle())
-                        }.buttonStyle(.plain).position(x: 28 + max(0, geo.size.width - 56) * target.x, y: 28 + max(0, geo.size.height - 56) * target.y)
-                    } else { Text("Tap the targets in 30 seconds").foregroundStyle(.secondary).padding() }
-                }
-            }.frame(minHeight: 220)
-            Text("Accuracy: \(score + misses == 0 ? 0 : Int(Double(score) / Double(score + misses) * 100))%")
-            Button(running ? "End session" : "Start training") { if running { finish() } else { score = 0; misses = 0; remaining = 30; deadline = Date().addingTimeInterval(30); running = true } }.buttonStyle(.borderedProminent).tint(.yellow).foregroundStyle(.black)
-        }.padding().navigationTitle("Aim trainer").onReceive(timer) { _ in
-            if running { remaining = max(0, Int(ceil(deadline.timeIntervalSinceNow))); if remaining == 0 { finish() } }
-        }.onDisappear { if running { finish() } }
+                    RoundedRectangle(cornerRadius: 16).fill(Color(white: 0.08))
+                    Path { p in for i in 1..<8 { let f = CGFloat(i)/8; p.move(to: CGPoint(x: geo.size.width*f,y: 0)); p.addLine(to: CGPoint(x: geo.size.width*f,y: geo.size.height)); p.move(to: CGPoint(x: 0,y: geo.size.height*f)); p.addLine(to: CGPoint(x: geo.size.width,y: geo.size.height*f)) } }.stroke(.white.opacity(0.08))
+                    if items { Image(systemName: "shippingbox.fill").foregroundStyle(.cyan).position(x: geo.size.width*0.18, y: geo.size.height*0.76) }
+                    if elapsed < 30 {
+                        VStack(spacing: 3) { if labels { Text("BOT • 100 HP").font(.caption2.monospaced()).foregroundStyle(accent) }; ZStack { Circle().strokeBorder(accent, lineWidth: 3); Circle().fill(accent.opacity(0.2)); Circle().fill(accent).frame(width: 9,height: 9) }.frame(width: radius*2,height: radius*2) }.position(x: x,y: y).allowsHitTesting(false)
+                    } else { VStack { Text("SESSION COMPLETE").font(.title2.bold()).foregroundStyle(accent); Text("Average reaction: \(hits == 0 ? 0 : Int(totalReaction / Double(hits) * 1000)) ms"); Text("Best: \(best)"); Button("DONE") { finish() }.buttonStyle(.borderedProminent).tint(accent).foregroundStyle(.black) } }
+                    if alerts && mode == "Classic" && elapsed < 30 && Int(elapsed) % 9 >= 7 { VStack { Label("SIMULATED GRENADE ALERT", systemImage: "exclamationmark.triangle.fill").font(.caption.bold()).foregroundStyle(.orange); Spacer() }.padding() }
+                }.clipShape(RoundedRectangle(cornerRadius: 16)).contentShape(Rectangle())
+                .gesture(SpatialTapGesture().onEnded { tap in
+                    guard elapsed < 30 else { return }; shots += 1
+                    let dx = tap.location.x - x; let dy = tap.location.y - y
+                    if hypot(dx,dy) <= radius { hits += 1; totalReaction += Date().timeIntervalSince(reactionStart); reactionStart = Date(); seed = Double.random(in: 0...1); if hits > best { best = hits } }
+                    shift = -recoil * 28
+                })
+            }
+            Text("Tap the target. All objects are simulated.").font(.caption).foregroundStyle(.secondary)
+        }.padding().background(.black).onReceive(timer) { _ in
+            guard elapsed < 30 else { return }; elapsed += 0.05
+            if mode != "WOW" { phase += 0.05 * speed * (mode == "TDM" ? 2.6 : 1.3) }
+            shift *= 0.78
+        }
     }
-    func finish() { running = false; best = max(best, score) }
-    func metric(_ label: String, _ value: Int) -> some View {
-        VStack { Text(label).font(.caption.monospaced()); Text("\(value)").font(.title.bold().monospacedDigit()).foregroundStyle(.yellow) }.frame(maxWidth: .infinity)
-    }
+    private func finish() { best = max(best,hits); dismiss() }
 }
